@@ -1,0 +1,634 @@
+import React, { useState, useEffect, useCallback } from 'react';
+
+// --- Configuration & Data ---
+const STARTING_BALANCE = 0; // Starts at 0 to require deposit
+
+// Independent arrays for numbers and colors to allow diverse combinations
+const NUMBERS = [1, 3, 5, 7, 9];
+const COLORS = [
+  { name: 'Red', class: 'from-red-500 to-red-700', text: 'text-red-100', shadow: 'shadow-red-500/50' },
+  { name: 'Blue', class: 'from-blue-500 to-blue-700', text: 'text-blue-100', shadow: 'shadow-blue-500/50' },
+  { name: 'Green', class: 'from-green-500 to-green-700', text: 'text-green-100', shadow: 'shadow-green-500/50' },
+  { name: 'Gold', class: 'from-yellow-400 to-yellow-600', text: 'text-yellow-100', shadow: 'shadow-yellow-500/50' },
+  { name: 'Purple', class: 'from-purple-500 to-purple-700', text: 'text-purple-100', shadow: 'shadow-purple-500/50' }
+];
+
+// Helper to generate a random slot item
+const getRandomSlot = () => ({
+  number: NUMBERS[Math.floor(Math.random() * NUMBERS.length)],
+  color: COLORS[Math.floor(Math.random() * COLORS.length)]
+});
+
+// --- Subcomponents ---
+
+// Simple CSS Confetti for celebrations
+const Confetti = () => {
+  return (
+    <div className="absolute inset-0 pointer-events-none overflow-hidden z-50 rounded-3xl">
+      {Array.from({ length: 60 }).map((_, i) => {
+        const left = Math.random() * 100;
+        const animDuration = 1.5 + Math.random() * 2;
+        const delay = Math.random() * 0.5;
+        const color = ['#ef4444', '#3b82f6', '#22c55e', '#eab308', '#a855f7'][Math.floor(Math.random() * 5)];
+        
+        return (
+          <div
+            key={i}
+            className="absolute top-[-10%]"
+            style={{
+              left: `${left}%`,
+              width: `${Math.random() * 10 + 5}px`,
+              height: `${Math.random() * 10 + 5}px`,
+              backgroundColor: color,
+              borderRadius: Math.random() > 0.5 ? '50%' : '2px',
+              animation: `fall ${animDuration}s linear forwards`,
+              animationDelay: `${delay}s`,
+              transform: `rotate(${Math.random() * 360}deg)`
+            }}
+          />
+        );
+      })}
+    </div>
+  );
+};
+
+export default function App() {
+  const [balance, setBalance] = useState(STARTING_BALANCE);
+  
+  // New Banking States
+  const [showDeposit, setShowDeposit] = useState(false);
+  const [showWithdraw, setShowWithdraw] = useState(false);
+  const [depositAmount, setDepositAmount] = useState(101);
+  const [withdrawAmount, setWithdrawAmount] = useState(150);
+  const [upiId, setUpiId] = useState("");
+  const [depositStatus, setDepositStatus] = useState('idle');
+  const [qrError, setQrError] = useState(false);
+
+  // Game States
+  const [betAmount, setBetAmount] = useState(10);
+  const [slots, setSlots] = useState([getRandomSlot(), getRandomSlot(), getRandomSlot()]);
+  const [spinning, setSpinning] = useState([false, false, false]);
+  const [leverPulled, setLeverPulled] = useState(false);
+  const [message, setMessage] = useState("PULL THE LEVER TO PLAY!");
+  const [winMode, setWinMode] = useState(false);
+  const [isAnimating, setIsAnimating] = useState(false); // Prevents spam-clicking
+
+  // New History State
+  const [history, setHistory] = useState([]);
+
+  // Evaluates the result after all wheels stop spinning
+  const evaluateWin = useCallback((finalSlots, currentBet) => {
+    const num1 = finalSlots[0].number;
+    const num2 = finalSlots[1].number;
+    const num3 = finalSlots[2].number;
+    
+    const col1 = finalSlots[0].color.name;
+    const col2 = finalSlots[1].color.name;
+    const col3 = finalSlots[2].color.name;
+
+    const allNumbersMatch = (num1 === num2 && num2 === num3);
+    const allColorsMatch = (col1 === col2 && col2 === col3);
+
+    let winAmount = 0;
+    let comboName = "No Match";
+    let isWin = false;
+
+    if (allNumbersMatch && allColorsMatch) {
+      winAmount = currentBet * 200; // Increased to 200x
+      isWin = true;
+      comboName = "MEGA JACKPOT";
+      setBalance(b => b + winAmount);
+      setMessage(`💸 MEGA JACKPOT! +₹${winAmount} 💸`);
+      setWinMode(true);
+    } else if (allNumbersMatch) {
+      winAmount = currentBet * 25;
+      isWin = true;
+      comboName = "NUMBER JACKPOT";
+      setBalance(b => b + winAmount);
+      setMessage(`🎰 JACKPOT! +₹${winAmount} 🎰`);
+      setWinMode(true);
+    } else if (allColorsMatch) {
+      winAmount = currentBet * 5;
+      isWin = true;
+      comboName = "COLOR FLUSH";
+      setBalance(b => b + winAmount);
+      setMessage(`✨ COLOR FLUSH! +₹${winAmount} ✨`);
+      setWinMode(true);
+    } else {
+      setMessage("Try again!");
+    }
+
+    // Add to history column
+    setHistory(prev => [{
+      id: Date.now(),
+      isWin,
+      combo: comboName,
+      amount: isWin ? winAmount : -currentBet
+    }, ...prev].slice(0, 20)); // Store last 20 plays
+  }, []);
+
+  // Main Spin Logic
+  const handleSpin = () => {
+    if (isAnimating) return;
+    
+    const spinBet = Number(betAmount) || 0;
+    
+    if (spinBet < 10) {
+      setMessage("Minimum bet is ₹10!");
+      setBetAmount(10);
+      return;
+    }
+    
+    if (balance < spinBet) {
+      setMessage("Not enough funds! Please Deposit or lower bet.");
+      return;
+    }
+
+    // Reset states and charge player
+    setIsAnimating(true);
+    setWinMode(false);
+    setBalance(b => b - spinBet);
+    setMessage(`-₹${spinBet} ... Spinning ...`);
+    
+    // Animate Lever
+    setLeverPulled(true);
+    setTimeout(() => setLeverPulled(false), 300);
+
+    // Start Spin effect for all slots
+    setSpinning([true, true, true]);
+
+    // --- NEW RIGGED/DYNAMIC OUTCOME LOGIC ---
+    const getRiggedOutcome = (currentBalance, bet) => {
+      const remainingBalance = currentBalance - bet;
+      const isLastSpin = remainingBalance < bet; // Cannot afford another spin after this
+
+      let outcome = 'RANDOM';
+
+      // 1 in a million Mega Jackpot (200x)
+      if (Math.floor(Math.random() * 1000000) === 0) {
+        outcome = 'MEGA';
+      } 
+      // Pity Mechanic: If it's their absolute last spin, 80% chance to give a color flush to keep them playing
+      else if (isLastSpin) {
+        if (Math.random() < 0.80) outcome = 'COLOR'; // 5x win
+        else outcome = 'LOSE';
+      }
+      // Dynamic Win Rate: Lower balance = higher chance of winning to string them along
+      else if (remainingBalance < bet * 5) {
+        if (Math.random() < 0.30) outcome = 'COLOR';
+      }
+      // If they have plenty of money, increase the lose rate to drain their balance slowly
+      else if (remainingBalance > bet * 10) {
+        if (Math.random() < 0.60) outcome = 'LOSE';
+      }
+
+      // Generate specific slots based on the chosen outcome
+      let result = [];
+      if (outcome === 'MEGA') {
+        const num = NUMBERS[Math.floor(Math.random() * NUMBERS.length)];
+        const col = COLORS[Math.floor(Math.random() * COLORS.length)];
+        result = [{number: num, color: col}, {number: num, color: col}, {number: num, color: col}];
+      } else if (outcome === 'COLOR') {
+        const col = COLORS[Math.floor(Math.random() * COLORS.length)];
+        let n1 = NUMBERS[Math.floor(Math.random() * NUMBERS.length)];
+        let n2 = NUMBERS[Math.floor(Math.random() * NUMBERS.length)];
+        let n3 = NUMBERS[Math.floor(Math.random() * NUMBERS.length)];
+        // Prevent accidental Mega Jackpot
+        if (n1 === n2 && n2 === n3) {
+          n3 = NUMBERS[(NUMBERS.indexOf(n3) + 1) % NUMBERS.length];
+        }
+        result = [{number: n1, color: col}, {number: n2, color: col}, {number: n3, color: col}];
+      } else if (outcome === 'LOSE') {
+        // Guarantee a loss
+        let isWin = true;
+        while(isWin) {
+           result = [getRandomSlot(), getRandomSlot(), getRandomSlot()];
+           const numMatch = result[0].number === result[1].number && result[1].number === result[2].number;
+           const colMatch = result[0].color.name === result[1].color.name && result[1].color.name === result[2].color.name;
+           isWin = numMatch || colMatch;
+        }
+      } else {
+        // 'RANDOM' - but prevent accidental Mega Jackpots to keep them 1-in-a-million rare
+        let isMega = true;
+        while (isMega) {
+          result = [getRandomSlot(), getRandomSlot(), getRandomSlot()];
+          const numMatch = result[0].number === result[1].number && result[1].number === result[2].number;
+          const colMatch = result[0].color.name === result[1].color.name && result[1].color.name === result[2].color.name;
+          isMega = numMatch && colMatch;
+        }
+      }
+      return result;
+    };
+
+    const finalResult = getRiggedOutcome(balance, spinBet);
+
+    // Rapid randomization interval to simulate motion blur
+    const spinIntervals = [null, null, null];
+
+    // Create a rapid update loop for each slot to simulate spinning
+    const createSpinner = (index) => {
+      spinIntervals[index] = setInterval(() => {
+        setSlots(prev => {
+          const newSlots = [...prev];
+          newSlots[index] = getRandomSlot();
+          return newSlots;
+        });
+      }, 50 + (index * 10)); // Slight variation in spin speed
+    };
+
+    createSpinner(0);
+    createSpinner(1);
+    createSpinner(2);
+
+    // Stagger the stopping of each slot (classic arcade feel)
+    setTimeout(() => {
+      clearInterval(spinIntervals[0]);
+      setSpinning(prev => [false, prev[1], prev[2]]);
+      setSlots(prev => [finalResult[0], prev[1], prev[2]]);
+    }, 1000);
+
+    setTimeout(() => {
+      clearInterval(spinIntervals[1]);
+      setSpinning(prev => [prev[0], false, prev[2]]);
+      setSlots(prev => [prev[0], finalResult[1], prev[2]]);
+    }, 1500);
+
+    setTimeout(() => {
+      clearInterval(spinIntervals[2]);
+      setSpinning([false, false, false]);
+      setSlots(finalResult);
+      evaluateWin(finalResult, spinBet);
+      setIsAnimating(false);
+    }, 2000);
+  };
+
+  // --- New Banking Handlers ---
+  const handleDeposit = (e) => {
+    e.preventDefault();
+    if (depositAmount >= 101) {
+      setDepositStatus('processing');
+      
+      // Simulate network request to verify payment
+      setTimeout(() => {
+        setDepositStatus('success');
+        setBalance(b => b + Number(depositAmount));
+        setMessage(`₹${depositAmount} Deposited Successfully!`);
+        
+        // Close modal automatically after showing success
+        setTimeout(() => {
+          setShowDeposit(false);
+          setDepositAmount(101); // Reset to minimum
+          setDepositStatus('idle');
+        }, 1500);
+        
+      }, 2000); // 2 second fake processing time
+    }
+  };
+
+  const handleWithdraw = (e) => {
+    e.preventDefault();
+    if (withdrawAmount >= 150 && balance >= withdrawAmount) {
+      setBalance(b => b - Number(withdrawAmount));
+      setMessage(`₹${withdrawAmount} Withdrawn to ${upiId}!`);
+      setShowWithdraw(false);
+      setWithdrawAmount(150);
+      setUpiId("");
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-gradient-to-br from-emerald-950 via-teal-900 to-gray-900 flex flex-col items-center justify-center font-sans text-white p-4 overflow-hidden relative">
+      
+      {/* Global Styles for Animations */}
+      <style dangerouslySetInnerHTML={{__html: `
+        @keyframes fall {
+          0% { transform: translateY(-20px) rotate(0deg); opacity: 1; }
+          100% { transform: translateY(600px) rotate(360deg); opacity: 0; }
+        }
+        @keyframes pulse-glow {
+          0%, 100% { box-shadow: 0 0 20px 0px rgba(236, 72, 153, 0.5); }
+          50% { box-shadow: 0 0 50px 10px rgba(236, 72, 153, 0.8); }
+        }
+        .custom-scrollbar::-webkit-scrollbar { width: 6px; }
+        .custom-scrollbar::-webkit-scrollbar-track { background: rgba(0,0,0,0.2); border-radius: 10px; }
+        .custom-scrollbar::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.1); border-radius: 10px; }
+        .custom-scrollbar::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,0.2); }
+        
+        /* Hide number input arrows */
+        input[type=number]::-webkit-inner-spin-button, 
+        input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+        input[type=number] { -moz-appearance: textfield; }
+      `}} />
+
+      {/* Header / Dashboard */}
+      <div className="mb-8 text-center space-y-4 z-10">
+        <h1 className="text-4xl md:text-6xl font-black text-transparent bg-clip-text bg-gradient-to-r from-yellow-300 via-yellow-500 to-amber-600 tracking-wider drop-shadow-lg">
+          ROYAL SPINS
+        </h1>
+        
+        {/* Demo Economy Dashboard */}
+        <div className="flex flex-col md:flex-row gap-4 justify-center items-center">
+          <div className="inline-block bg-white/10 backdrop-blur-md border border-white/20 rounded-2xl px-8 py-4 shadow-xl">
+            <p className="text-gray-300 text-sm uppercase tracking-widest mb-1">Wallet Balance</p>
+            <p className="text-4xl font-mono font-bold text-yellow-400 drop-shadow-[0_0_10px_rgba(250,204,21,0.5)]">
+              ₹{balance.toLocaleString()}
+            </p>
+          </div>
+          
+          {/* New Banking Buttons */}
+          <div className="flex gap-2 md:flex-col">
+            <button onClick={() => setShowDeposit(true)} className="px-6 py-2 bg-gradient-to-r from-green-500 to-emerald-600 rounded-xl font-bold shadow-lg hover:scale-105 transition-transform border border-green-400">
+              Deposit
+            </button>
+            <button onClick={() => setShowWithdraw(true)} className="px-6 py-2 bg-gradient-to-r from-red-500 to-rose-600 rounded-xl font-bold shadow-lg hover:scale-105 transition-transform border border-red-400">
+              Withdraw
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Main Content Layout */}
+      <div className="flex flex-col xl:flex-row gap-8 items-center xl:items-start w-full max-w-6xl mx-auto mt-4 z-10">
+        
+        {/* Left Column: Machine & Legend */}
+        <div className="flex-1 flex flex-col items-center w-full">
+          
+          {/* Main Machine Container */}
+          <div className="relative flex items-center">
+            
+            {/* The Machine Body */}
+            <div className={`relative z-10 bg-gray-900 border-4 ${winMode ? 'border-yellow-400' : 'border-gray-700'} rounded-[2.5rem] p-6 shadow-2xl transition-colors duration-500`}
+                 style={{ animation: winMode ? 'pulse-glow 1.5s infinite' : 'none' }}>
+              
+              {winMode && <Confetti />}
+
+              {/* Internal Glass Screen */}
+              <div className="bg-white/5 backdrop-blur-xl border border-white/10 rounded-2xl p-6 shadow-[inset_0_0_30px_rgba(0,0,0,0.8)] relative overflow-hidden">
+                
+                {/* Glossy overlay */}
+                <div className="absolute top-0 left-0 right-0 h-1/2 bg-gradient-to-b from-white/10 to-transparent pointer-events-none rounded-t-2xl z-20"></div>
+
+                {/* Slots Container */}
+                <div className="flex gap-4 relative z-10">
+                  {slots.map((slot, idx) => (
+                    <div 
+                      key={idx} 
+                      className={`w-24 h-32 md:w-32 md:h-40 rounded-xl flex items-center justify-center relative overflow-hidden transition-all duration-75
+                        bg-gradient-to-br ${slot.color.class} shadow-inner
+                        ${spinning[idx] ? 'blur-[2px] opacity-80 scale-95' : 'blur-none opacity-100 scale-100 shadow-xl ' + slot.color.shadow}
+                      `}
+                    >
+                      {/* Blur lines during spin to fake motion */}
+                      {spinning[idx] && (
+                        <div className="absolute inset-0 flex flex-col justify-between opacity-30">
+                           <div className="h-4 bg-white/40 w-full blur-sm"></div>
+                           <div className="h-4 bg-white/40 w-full blur-sm"></div>
+                           <div className="h-4 bg-white/40 w-full blur-sm"></div>
+                        </div>
+                      )}
+
+                      <span className={`text-6xl md:text-8xl font-black ${slot.color.text} drop-shadow-md`}>
+                        {slot.number}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Status Message */}
+              <div className="mt-6 text-center h-8">
+                <p className={`font-bold tracking-wide transition-all duration-300 ${winMode ? 'text-yellow-400 text-xl md:text-2xl scale-110 drop-shadow-[0_0_8px_rgba(250,204,21,0.8)]' : 'text-gray-300 text-lg'}`}>
+                  {message}
+                </p>
+              </div>
+            </div>
+            
+            {/* Bet Controls UI */}
+            <div className="mt-6 flex justify-center items-center px-4 font-mono">
+              <div className="flex items-center gap-4 bg-black/40 p-2 px-6 rounded-xl border border-white/10 shadow-inner">
+                <button 
+                  onClick={() => setBetAmount(b => Math.max(10, Number(b) - 10))}
+                  disabled={isAnimating || Number(betAmount) <= 10}
+                  className="w-10 h-10 rounded-lg bg-gray-700 hover:bg-gray-600 disabled:opacity-50 text-white font-black text-xl flex items-center justify-center transition-colors shadow-md active:scale-95 border border-gray-600"
+                >-</button>
+                <div className="flex flex-col items-center min-w-[120px]">
+                  <span className="text-gray-400 text-xs tracking-widest">BET AMOUNT</span>
+                  <div className="flex items-center text-yellow-400 font-bold text-2xl drop-shadow-md">
+                    <span>₹</span>
+                    <input 
+                      type="number"
+                      min="10"
+                      value={betAmount}
+                      onChange={(e) => setBetAmount(e.target.value)}
+                      onBlur={(e) => setBetAmount(Math.max(10, Number(e.target.value) || 10))}
+                      disabled={isAnimating}
+                      className="bg-transparent w-20 text-center outline-none border-b-2 border-transparent focus:border-yellow-500/50 transition-colors placeholder-yellow-700/50"
+                      placeholder="0"
+                    />
+                  </div>
+                </div>
+                <button 
+                  onClick={() => setBetAmount(b => Number(b) + 10)}
+                  disabled={isAnimating}
+                  className="w-10 h-10 rounded-lg bg-emerald-700 hover:bg-emerald-600 disabled:opacity-50 text-white font-black text-xl flex items-center justify-center transition-colors shadow-md active:scale-95 border border-emerald-600"
+                >+</button>
+              </div>
+            </div>
+          </div>
+
+          {/* The Lever */}
+            <div className="absolute -right-12 md:-right-16 top-1/2 -translate-y-1/2 flex flex-col items-center">
+              {/* Lever Base */}
+              <div className="w-8 h-16 bg-gray-800 border-r-2 border-y-2 border-gray-600 rounded-r-lg z-0 relative">
+                 {/* The Arm Container */}
+                 <div className="absolute top-1/2 left-4 -translate-y-1/2 w-4 h-48 md:h-64 origin-bottom transition-transform duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)] z-10"
+                      style={{ transform: leverPulled ? 'rotate(45deg)' : 'rotate(-15deg)' }}>
+                    {/* Arm shaft */}
+                    <div className="w-3 h-full bg-gradient-to-r from-gray-400 via-gray-300 to-gray-500 rounded-full mx-auto shadow-xl border border-gray-400"></div>
+                    {/* Arm Ball */}
+                    <button 
+                      onClick={handleSpin}
+                      disabled={isAnimating}
+                      className="absolute -top-6 -left-3 md:-left-4 w-10 h-10 md:w-12 md:h-12 rounded-full bg-gradient-to-br from-red-400 to-red-700 shadow-[inset_-2px_-2px_10px_rgba(0,0,0,0.5),0_5px_15px_rgba(0,0,0,0.5)] cursor-pointer hover:brightness-110 transition-all active:scale-95 disabled:cursor-not-allowed"
+                      aria-label="Pull lever to spin"
+                    />
+                 </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Instructions / Legend */}
+          <div className="mt-8 max-w-md w-full bg-black/20 rounded-xl p-4 border border-white/5 text-sm text-gray-400">
+            <h3 className="text-white font-bold mb-2 uppercase tracking-wide">Winning Combos</h3>
+            <ul className="space-y-1 font-mono">
+              <li className="flex justify-between"><span>3 Same Numbers & Colors:</span> <span className="text-green-400">200x Bet</span></li>
+              <li className="flex justify-between"><span>3 Same Numbers:</span> <span className="text-green-400">25x Bet</span></li>
+              <li className="flex justify-between"><span>3 Same Colors:</span> <span className="text-green-400">5x Bet</span></li>
+            </ul>
+          </div>
+        </div> {/* End of Left Column */}
+
+        {/* Right Column: Spin History */}
+        <div className="w-full xl:w-96 bg-black/30 backdrop-blur-md border border-white/10 rounded-3xl flex flex-col shadow-2xl h-[600px]">
+          <div className="p-4 border-b border-white/10 bg-black/20 rounded-t-3xl">
+            <h3 className="text-yellow-400 font-bold uppercase tracking-widest text-center flex items-center justify-center gap-2">
+              <span>📋</span> Winning Column
+            </h3>
+          </div>
+          
+          <div className="flex-1 overflow-y-auto p-4 space-y-3 custom-scrollbar">
+            {history.length === 0 ? (
+              <div className="h-full flex items-center justify-center text-gray-500 font-mono text-sm text-center">
+                No spins yet.<br/>Pull the lever to start!
+              </div>
+            ) : (
+              history.map((item) => (
+                <div key={item.id} className={`p-3 rounded-xl border flex items-center justify-between transition-all ${item.isWin ? 'bg-emerald-900/30 border-emerald-500/50' : 'bg-red-900/10 border-red-500/10'}`}>
+                  <div className="flex flex-col">
+                    <span className={`font-bold text-sm ${item.isWin ? 'text-emerald-400' : 'text-gray-400'}`}>
+                      {item.combo}
+                    </span>
+                    <span className="text-xs text-gray-500 font-mono">
+                      {new Date(item.id).toLocaleTimeString()}
+                    </span>
+                  </div>
+                  <div className={`font-mono font-bold text-lg ${item.isWin ? 'text-emerald-400 drop-shadow-[0_0_5px_rgba(52,211,153,0.8)]' : 'text-red-400'}`}>
+                    {item.isWin ? '+' : ''}₹{Math.abs(item.amount)}
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+
+      </div> {/* End of Main Content Layout */}
+
+      {/* Deposit Modal */}
+      {showDeposit && (
+        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-gray-900 border border-emerald-500/50 rounded-2xl p-6 w-full max-w-md shadow-2xl relative overflow-hidden">
+            
+            {/* Success Overlay */}
+            {depositStatus === 'success' && (
+              <div className="absolute inset-0 bg-emerald-900/95 flex flex-col items-center justify-center z-20 backdrop-blur-md">
+                <div className="text-7xl mb-4 animate-bounce">✅</div>
+                <h2 className="text-3xl font-bold text-white mb-2">Payment Done!</h2>
+                <p className="text-emerald-200 font-mono text-lg">+₹{depositAmount} Added</p>
+              </div>
+            )}
+
+            <h2 className="text-2xl font-bold text-emerald-400 mb-4 text-center">Deposit Funds</h2>
+            <p className="text-gray-400 text-sm text-center mb-6">Scan QR with any UPI app to pay</p>
+            
+            <div className="bg-white p-4 rounded-xl mx-auto w-48 h-48 mb-6 flex items-center justify-center shadow-inner relative">
+              {/* Real QR Code Image with Fallback */}
+              {!qrError ? (
+                <img 
+                  src="image_c11319.png" 
+                  alt="UPI QR Code" 
+                  className="w-full h-full object-contain" 
+                  onError={() => setQrError(true)}
+                />
+              ) : (
+                <svg viewBox="0 0 100 100" className="w-full h-full text-black">
+                  <rect x="0" y="0" width="30" height="30" fill="none" stroke="currentColor" strokeWidth="10"/>
+                  <rect x="70" y="0" width="30" height="30" fill="none" stroke="currentColor" strokeWidth="10"/>
+                  <rect x="0" y="70" width="30" height="30" fill="none" stroke="currentColor" strokeWidth="10"/>
+                  <rect x="10" y="10" width="10" height="10" fill="currentColor"/>
+                  <rect x="80" y="10" width="10" height="10" fill="currentColor"/>
+                  <rect x="10" y="80" width="10" height="10" fill="currentColor"/>
+                  <rect x="40" y="10" width="20" height="10" fill="currentColor"/>
+                  <rect x="10" y="40" width="10" height="20" fill="currentColor"/>
+                  <rect x="40" y="40" width="20" height="20" fill="currentColor"/>
+                  <rect x="70" y="40" width="20" height="10" fill="currentColor"/>
+                  <rect x="40" y="70" width="10" height="20" fill="currentColor"/>
+                  <rect x="60" y="60" width="10" height="10" fill="currentColor"/>
+                  <rect x="80" y="60" width="10" height="30" fill="currentColor"/>
+                </svg>
+              )}
+              
+              {/* Loading overlay over QR code */}
+              {depositStatus === 'processing' && (
+                <div className="absolute inset-0 bg-white/80 backdrop-blur-sm rounded-xl flex flex-col items-center justify-center">
+                   <div className="w-10 h-10 border-4 border-emerald-500 border-t-transparent rounded-full animate-spin"></div>
+                   <p className="text-emerald-700 font-bold mt-2 text-xs uppercase tracking-widest">Verifying</p>
+                </div>
+              )}
+            </div>
+            
+            <form onSubmit={handleDeposit} className="space-y-4">
+              <div>
+                <label className="block text-sm text-gray-400 mb-1">Amount (Min: ₹101)</label>
+                <input 
+                  type="number" 
+                  min="101"
+                  value={depositAmount}
+                  onChange={(e) => setDepositAmount(e.target.value)}
+                  disabled={depositStatus !== 'idle'}
+                  className="w-full bg-gray-800 border border-gray-700 rounded-lg px-4 py-2 text-white outline-none focus:border-emerald-500 disabled:opacity-50 transition-opacity"
+                  required
+                />
+              </div>
+              <div className="flex gap-3">
+                <button type="button" disabled={depositStatus !== 'idle'} onClick={() => setShowDeposit(false)} className="flex-1 px-4 py-2 bg-gray-800 rounded-lg text-gray-300 hover:bg-gray-700 disabled:opacity-50 transition-opacity">Cancel</button>
+                <button type="submit" disabled={depositStatus !== 'idle'} className="flex-1 px-4 py-2 bg-emerald-500 hover:bg-emerald-600 rounded-lg text-white font-bold disabled:opacity-50 transition-all flex items-center justify-center gap-2">
+                  {depositStatus === 'processing' ? 'Processing...' : 'I Have Paid'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Withdraw Modal */}
+      {showWithdraw && (
+        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-gray-900 border border-rose-500/50 rounded-2xl p-6 w-full max-w-md shadow-2xl">
+            <h2 className="text-2xl font-bold text-rose-400 mb-4 text-center">Withdraw Winnings</h2>
+            <div className="bg-gray-800 rounded-xl p-4 mb-6 text-center">
+              <p className="text-sm text-gray-400">Available Balance</p>
+              <p className="text-2xl font-mono font-bold text-yellow-400">₹{balance.toLocaleString()}</p>
+            </div>
+            
+            <form onSubmit={handleWithdraw} className="space-y-4">
+              <div>
+                <label className="block text-sm text-gray-400 mb-1">Withdraw Amount (Min: ₹150)</label>
+                <input 
+                  type="number" 
+                  min="150"
+                  max={balance}
+                  value={withdrawAmount}
+                  onChange={(e) => setWithdrawAmount(e.target.value)}
+                  className="w-full bg-gray-800 border border-gray-700 rounded-lg px-4 py-2 text-white outline-none focus:border-rose-500"
+                  required
+                />
+                {balance < 150 && <p className="text-xs text-rose-400 mt-1">Insufficient balance to withdraw.</p>}
+              </div>
+              <div>
+                <label className="block text-sm text-gray-400 mb-1">UPI ID</label>
+                <input 
+                  type="text" 
+                  placeholder="e.g., player@upi"
+                  value={upiId}
+                  onChange={(e) => setUpiId(e.target.value)}
+                  className="w-full bg-gray-800 border border-gray-700 rounded-lg px-4 py-2 text-white outline-none focus:border-rose-500"
+                  required
+                />
+              </div>
+              <div className="flex gap-3">
+                <button type="button" onClick={() => setShowWithdraw(false)} className="flex-1 px-4 py-2 bg-gray-800 rounded-lg text-gray-300 hover:bg-gray-700">Cancel</button>
+                <button 
+                  type="submit" 
+                  disabled={balance < 150 || withdrawAmount > balance}
+                  className="flex-1 px-4 py-2 bg-rose-500 hover:bg-rose-600 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg text-white font-bold"
+                >
+                  Confirm Withdraw
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+    </div>
+  );
+}
